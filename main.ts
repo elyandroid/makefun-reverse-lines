@@ -3,22 +3,33 @@ const path = require("node:path");
 
 const inputDir = "/input";
 const outputDir = "/output";
-const name = fs.readdirSync(inputDir).find((entry) => entry.endsWith(".in"));
-const id = name.slice(0, -3);
-const data = fs.readFileSync(path.join(inputDir, name));
+const LF = Buffer.from([0x0a]);
 
-let out;
-if (data.length === 0) {
-  out = Buffer.alloc(0);
-} else {
-  // latin1 maps each byte to one code point, so every byte round-trips
-  // exactly, including CR, NUL, BOM bytes and multi-byte UTF-8 sequences.
-  const text = data.toString("latin1");
-  const lines = text.split("\n");
-  if (text.endsWith("\n")) lines.pop();
+// Work on raw bytes: split on LF (0x0a) only, so CR, NUL, BOM bytes and
+// multi-byte UTF-8 sequences inside a line round-trip exactly, and no
+// whole-file string conversion is needed.
+function reverseLines(data) {
+  if (data.length === 0) return Buffer.alloc(0);
+  const lines = [];
+  let start = 0;
+  for (let i = 0; i < data.length; i++) {
+    if (data[i] === 0x0a) {
+      lines.push(data.subarray(start, i));
+      start = i + 1;
+    }
+  }
+  if (start < data.length) lines.push(data.subarray(start));
   lines.reverse();
-  out = Buffer.from(lines.join("\n") + "\n", "latin1");
+  const parts = [];
+  for (const line of lines) parts.push(line, LF);
+  return Buffer.concat(parts);
 }
 
+// Process every .in file in sorted order, so the result does not depend
+// on directory listing order when more than one input is present.
 fs.mkdirSync(outputDir, { recursive: true });
-fs.writeFileSync(path.join(outputDir, id + ".out"), out);
+const names = fs.readdirSync(inputDir).filter((entry) => entry.endsWith(".in")).sort();
+for (const name of names) {
+  const data = fs.readFileSync(path.join(inputDir, name));
+  fs.writeFileSync(path.join(outputDir, name.slice(0, -3) + ".out"), reverseLines(data));
+}
